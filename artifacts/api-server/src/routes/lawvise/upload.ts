@@ -62,6 +62,18 @@ router.post("/upload", requireAuth, async (req, res): Promise<void> => {
     res.status(500).json({ error: "Failed to extract text from document." });
     return;
   }
+    if (!extractedText.trim()) {
+    res.status(422).json({
+      error: "No readable text could be extracted from this document.",
+    });
+    return;
+  }
+    if (!extractedText.trim()) {
+    res.status(422).json({
+      error: "No readable text could be extracted from this document.",
+    });
+    return;
+  }
 
   res.json(
     UploadDocumentResponse.parse({
