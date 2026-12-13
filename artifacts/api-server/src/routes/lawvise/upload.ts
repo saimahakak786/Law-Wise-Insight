@@ -18,7 +18,7 @@ async function extractTextWithGemini(fileBase64: string, mimeType: string, promp
   return result.response.text();
 }
 
-router.post(["/upload", "/lawwise/upload"], requireAuth, async (req, res): Promise<void> => {
+router.post("/upload", requireAuth, async (req, res): Promise<void> => { 
   const parsed = UploadDocumentBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
@@ -41,7 +41,9 @@ router.post(["/upload", "/lawwise/upload"], requireAuth, async (req, res): Promi
         mimeType,
         "Extract all text meticulously from this legal PDF document. Preserve structure and formatting."
       );
-    } else if (mimeType.includes("wordprocessingml") || mimeType.includes("msword")) {
+    } else if (
+  mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+) {
       const buffer = Buffer.from(fileBase64, "base64");
       const result = await mammoth.extractRawText({ buffer });
       extractedText = result.value;
