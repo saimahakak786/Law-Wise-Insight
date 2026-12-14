@@ -525,6 +525,12 @@ function extractAtomLink(entry: string): string | null {
 
   return null;
 }
+function extractTnaUri(entry: string): string | null {
+  return (
+    getXmlTag(entry, "tna:uri") ||
+    getXmlTag(entry, "uri")
+  );
+}
 
 /* --------------------------------------------------------------------------
    COURTLISTENER - USA CASE SEARCH
