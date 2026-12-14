@@ -779,7 +779,7 @@ async function searchUKCaseLaw(
 }> {
   const params = new URLSearchParams();
 
-  params.set("q", query);
+  params.set("query", query);
   params.set("page", String(page));
 
   const url =
