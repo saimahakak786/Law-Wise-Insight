@@ -55,7 +55,7 @@ const INDIA_PORTALS: IndiaLegalPortal[] = [
       "Official Supreme Court Reports portal for manually searching reportable Supreme Court judgments and case summaries.",
   },
   {
-    id: "INDIA-ECOURTS"
+    id: "INDIA-ECOURTS",
     name: "eCourts Judgment Services",
     category: "CASE_LAW",
     website: "https://judgments.ecourts.gov.in/",
