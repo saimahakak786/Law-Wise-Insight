@@ -43,20 +43,20 @@ export interface IndiaConnectorResult {
   message: string;
   portals: IndiaLegalPortal[];
 }
-
 const INDIA_PORTALS: IndiaLegalPortal[] = [
-{
-  id: "INDIA-SC-SCR",
-  name: "Supreme Court of India - SCR Portal",
-  category: "CASE_LAW",
-  website: "https://scr.sci.gov.in/scrsearch/",
-  accessMode: "PUBLIC_PORTAL",
-  automatedSearch: false,
-  description:
-    "Official Supreme Court Reports portal for manually searching reportable Supreme Court judgments and case summaries.",
-},
+  {
+    id: "INDIA-SC-SCR",
+    name: "Supreme Court of India - SCR Portal",
+    category: "CASE_LAW",
+    website: "https://scr.sci.gov.in/scrsearch/",
+    accessMode: "PUBLIC_PORTAL",
+    automatedSearch: false,
+    description:
+      "Official Supreme Court Reports portal for manually searching reportable Supreme Court judgments and case summaries.",
+  },
   {
     id: "INDIA-ECOURTS",
+
     name: "eCourts Judgment Services",
     category: "CASE_LAW",
     website: "https://judgments.ecourts.gov.in/",
