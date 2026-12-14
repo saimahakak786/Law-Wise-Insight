@@ -809,7 +809,7 @@ async function searchUKCaseLaw(
         getXmlTag(entry, "id") ||
         "";
 
-            const updated =
+      const updated =
         getXmlTag(entry, "updated") ||
         getXmlTag(entry, "published");
 
