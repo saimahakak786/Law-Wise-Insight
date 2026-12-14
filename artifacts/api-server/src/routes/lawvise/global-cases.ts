@@ -809,13 +809,13 @@ async function searchUKCaseLaw(
         getXmlTag(entry, "id") ||
         "";
 
-      const updated =
+            const updated =
         getXmlTag(entry, "updated") ||
         getXmlTag(entry, "published");
-const tnaUri = extractTnaUri(entry);
-const link = extractAtomLink(entry);
-let uri = tnaUri || link || id;
 
+      const tnaUri = extractTnaUri(entry);
+      const link = extractAtomLink(entry);
+      let uri = tnaUri || link || id;
 
       if (uri.startsWith(UK_CASELAW_API)) {
         uri = uri.substring(UK_CASELAW_API.length);
