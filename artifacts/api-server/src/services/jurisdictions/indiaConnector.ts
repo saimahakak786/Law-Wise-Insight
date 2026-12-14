@@ -45,16 +45,16 @@ export interface IndiaConnectorResult {
 }
 
 const INDIA_PORTALS: IndiaLegalPortal[] = [
-  {
-    id: "INDIA-SC-ESCR",
-    name: "Supreme Court of India e-SCR",
-    category: "CASE_LAW",
-    website: "https://scr.sci.gov.in/",
-    accessMode: "PUBLIC_PORTAL",
-    automatedSearch: false,
-    description:
-      "Official Supreme Court Reports judgment research portal.",
-  },
+{
+  id: "INDIA-SC-SCR",
+  name: "Supreme Court of India - SCR Portal",
+  category: "CASE_LAW",
+  website: "https://scr.sci.gov.in/scrsearch/",
+  accessMode: "PUBLIC_PORTAL",
+  automatedSearch: false,
+  description:
+    "Official Supreme Court Reports portal for manually searching reportable Supreme Court judgments and case summaries.",
+},
   {
     id: "INDIA-ECOURTS",
     name: "eCourts Judgment Services",
