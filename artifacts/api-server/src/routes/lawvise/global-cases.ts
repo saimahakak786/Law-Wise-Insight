@@ -1,18 +1,37 @@
 import { Router, Request, Response } from "express";
 
+import {
+  getKanoonCoverage,
+  searchKanoonJudgments,
+  listKanoonJudgments,
+  getKanoonJudgment,
+  getKanoonJudgmentText,
+  getKanoonActs,
+  searchKanoonStatutes,
+  getKanoonAct,
+  getKanoonActSections,
+  getKanoonActSection,
+  normalizeKanoonJudgments,
+  normalizeKanoonJudgment,
+  normalizeKanoonAct,
+  normalizeKanoonSection,
+  getKanoonConnectorStatus,
+} from "../../services/jurisdictions/kanoonIndiaConnector";
+
 const router: Router = Router();
 
 /* ==========================================================================
    LAWISE GLOBAL CASE-LAW ENGINE
 
+   INDIA - Kanoon API + official court source directory
    USA   - CourtListener API
    UK    - National Archives Find Case Law API
-   INDIA - Official court source directory
    UAE   - Official court source directory
 
    IMPORTANT:
    - Never invent case names, citations, or judgments.
-   - India and UAE are source directories only.
+   - Kanoon coverage is partial.
+   - Kanoon results remain UNVERIFIED until independently checked.
    - UK bulk computational/AI analysis remains disabled pending permission.
    ========================================================================== */
 
@@ -169,6 +188,18 @@ const INDIA_SOURCES: CourtSource[] = [
     judgmentRetrieval: false,
     notes:
       "Use the official portal for judgment searches."
+  },
+  {
+    name: "Kanoon API",
+    country: "India",
+    description:
+      "Legal research API providing searchable judgments, judgment retrieval, Acts and statutory sections.",
+    url: "https://api.kanoon.dev",
+    type: "public_database",
+    automatedSearch: true,
+    judgmentRetrieval: true,
+    notes:
+      "Coverage is partial. Check live API coverage. Retrieved material remains UNVERIFIED until independently checked against an authoritative source."
   }
 ];
 
@@ -245,8 +276,8 @@ const JURISDICTION_DIRECTORY: JurisdictionSource[] = [
     code: "INDIA",
     name: "India",
     country: "India",
-    caseSearch: false,
-    judgmentRetrieval: false,
+    caseSearch: true,
+    judgmentRetrieval: true,
     computationalAnalysis: false,
     sources: INDIA_SOURCES
   },
@@ -525,6 +556,7 @@ function extractAtomLink(entry: string): string | null {
 
   return null;
 }
+
 function extractTnaUri(entry: string): string | null {
   return (
     getXmlTag(entry, "tna:uri") ||
@@ -532,9 +564,435 @@ function extractTnaUri(entry: string): string | null {
   );
 }
 
-/* --------------------------------------------------------------------------
+/* ==========================================================================
+   INDIA - KANOON API
+========================================================================== */
+
+/* INDIA - LIVE API COVERAGE */
+
+router.get(
+  "/india/coverage",
+  async (_req: Request, res: Response) => {
+    try {
+      const coverage = await getKanoonCoverage();
+
+      return res.json({
+        success: true,
+        jurisdiction: "INDIA",
+        provider: "Kanoon API",
+        coverage
+      });
+    } catch (error) {
+      return res.status(getErrorStatus(error)).json({
+        success: false,
+        jurisdiction: "INDIA",
+        message: getErrorMessage(error)
+      });
+    }
+  }
+);
+
+/* INDIA - JUDGMENT SEARCH */
+
+router.get(
+  "/india/search",
+  async (req: Request, res: Response) => {
+    try {
+      const q = cleanString(req.query.q);
+
+      if (!q) {
+        return res.status(400).json({
+          success: false,
+          message: "A judgment search query is required."
+        });
+      }
+
+      const limit = Math.min(
+        100,
+        Math.max(
+          1,
+          Number.parseInt(
+            String(req.query.limit ?? "20"),
+            10
+          ) || 20
+        )
+      );
+
+      const data = await searchKanoonJudgments({
+        q,
+        court: cleanString(req.query.court) || undefined,
+        case_type:
+          cleanString(req.query.case_type) || undefined,
+        cnr: cleanString(req.query.cnr) || undefined,
+        from: cleanString(req.query.from) || undefined,
+        to: cleanString(req.query.to) || undefined,
+        limit,
+        page: cleanString(req.query.page) || undefined
+      });
+
+      return res.json({
+        success: true,
+        jurisdiction: "INDIA",
+        provider: "Kanoon API",
+        query: q,
+        results: data.data,
+        normalizedSources:
+          normalizeKanoonJudgments(data.data),
+        match: data.match,
+        hints: data.hints,
+        searchedFields: data.searched_fields,
+        pagination: {
+          hasMore: data.has_more,
+          nextPage: data.next_page,
+          nextUrl: data.next_url
+        },
+        notice: data.notice
+      });
+    } catch (error) {
+      return res.status(getErrorStatus(error)).json({
+        success: false,
+        jurisdiction: "INDIA",
+        message: getErrorMessage(error)
+      });
+    }
+  }
+);
+
+/* INDIA - LIST JUDGMENTS */
+
+router.get(
+  "/india/judgments",
+  async (req: Request, res: Response) => {
+    try {
+      const limit = Math.min(
+        100,
+        Math.max(
+          1,
+          Number.parseInt(
+            String(req.query.limit ?? "20"),
+            10
+          ) || 20
+        )
+      );
+
+      const data = await listKanoonJudgments({
+        court: cleanString(req.query.court) || undefined,
+        case_type:
+          cleanString(req.query.case_type) || undefined,
+        cnr: cleanString(req.query.cnr) || undefined,
+        from: cleanString(req.query.from) || undefined,
+        to: cleanString(req.query.to) || undefined,
+        limit,
+        starting_after:
+          cleanString(req.query.starting_after) || undefined
+      });
+
+      return res.json({
+        success: true,
+        jurisdiction: "INDIA",
+        provider: "Kanoon API",
+        results: data.data,
+        pagination: {
+          hasMore: data.has_more,
+          nextUrl: data.next_url
+        },
+        notice: data.notice
+      });
+    } catch (error) {
+      return res.status(getErrorStatus(error)).json({
+        success: false,
+        jurisdiction: "INDIA",
+        message: getErrorMessage(error)
+      });
+    }
+  }
+);
+
+/* INDIA - INDIVIDUAL JUDGMENT */
+
+router.get(
+  "/india/judgment/:id",
+  async (req: Request, res: Response) => {
+    try {
+      const id = cleanString(req.params.id);
+
+      if (!id) {
+        return res.status(400).json({
+          success: false,
+          message: "Judgment ID is required."
+        });
+      }
+
+      const judgment = await getKanoonJudgment(id);
+
+      return res.json({
+        success: true,
+        jurisdiction: "INDIA",
+        provider: "Kanoon API",
+        judgment,
+        normalizedSource:
+          normalizeKanoonJudgment(judgment)
+      });
+    } catch (error) {
+      return res.status(getErrorStatus(error)).json({
+        success: false,
+        jurisdiction: "INDIA",
+        message: getErrorMessage(error)
+      });
+    }
+  }
+);
+
+/* INDIA - FULL JUDGMENT TEXT */
+
+router.get(
+  "/india/judgment/:id/text",
+  async (req: Request, res: Response) => {
+    try {
+      const id = cleanString(req.params.id);
+
+      if (!id) {
+        return res.status(400).json({
+          success: false,
+          message: "Judgment ID is required."
+        });
+      }
+
+      const judgmentText =
+        await getKanoonJudgmentText(id);
+
+      return res.json({
+        success: true,
+        jurisdiction: "INDIA",
+        provider: "Kanoon API",
+        judgmentText,
+        pageCount: judgmentText.page_count,
+        pages: judgmentText.pages,
+        source: judgmentText.source,
+        notice: judgmentText.notice
+      });
+    } catch (error) {
+      return res.status(getErrorStatus(error)).json({
+        success: false,
+        jurisdiction: "INDIA",
+        message: getErrorMessage(error)
+      });
+    }
+  }
+);
+
+/* INDIA - LIST ACTS */
+
+router.get(
+  "/india/acts",
+  async (_req: Request, res: Response) => {
+    try {
+      const data = await getKanoonActs();
+
+      return res.json({
+        success: true,
+        jurisdiction: "INDIA",
+        provider: "Kanoon API",
+        acts: data.data,
+        normalizedActs:
+          data.data.map(normalizeKanoonAct)
+      });
+    } catch (error) {
+      return res.status(getErrorStatus(error)).json({
+        success: false,
+        jurisdiction: "INDIA",
+        message: getErrorMessage(error)
+      });
+    }
+  }
+);
+
+/*
+   IMPORTANT:
+   The /india/acts/search route must appear before
+   /india/acts/:act to prevent "search" being treated as an Act ID.
+*/
+
+/* INDIA - SEARCH ACTS */
+
+router.get(
+  "/india/acts/search",
+  async (req: Request, res: Response) => {
+    try {
+      const q = cleanString(req.query.q);
+
+      if (!q) {
+        return res.status(400).json({
+          success: false,
+          message: "An Act search query is required."
+        });
+      }
+
+      const limit = Math.min(
+        50,
+        Math.max(
+          1,
+          Number.parseInt(
+            String(req.query.limit ?? "10"),
+            10
+          ) || 10
+        )
+      );
+
+      const status = cleanString(req.query.status);
+
+      if (
+        status &&
+        !["in_force", "omitted", "repealed"].includes(status)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid Act status."
+        });
+      }
+
+      const data = await searchKanoonStatutes(q, {
+        act: cleanString(req.query.act) || undefined,
+        status: status
+          ? status as "in_force" | "omitted" | "repealed"
+          : undefined,
+        limit
+      });
+
+      return res.json({
+        success: true,
+        jurisdiction: "INDIA",
+        provider: "Kanoon API",
+        query: q,
+        acts: data.data
+      });
+    } catch (error) {
+      return res.status(getErrorStatus(error)).json({
+        success: false,
+        jurisdiction: "INDIA",
+        message: getErrorMessage(error)
+      });
+    }
+  }
+);
+
+/* INDIA - INDIVIDUAL ACT */
+
+router.get(
+  "/india/acts/:act",
+  async (req: Request, res: Response) => {
+    try {
+      const actId = cleanString(req.params.act);
+
+      if (!actId) {
+        return res.status(400).json({
+          success: false,
+          message: "Act ID is required."
+        });
+      }
+
+      const act = await getKanoonAct(actId);
+
+      return res.json({
+        success: true,
+        jurisdiction: "INDIA",
+        provider: "Kanoon API",
+        act,
+        normalizedSource: normalizeKanoonAct(act)
+      });
+    } catch (error) {
+      return res.status(getErrorStatus(error)).json({
+        success: false,
+        jurisdiction: "INDIA",
+        message: getErrorMessage(error)
+      });
+    }
+  }
+);
+
+/* INDIA - ACT SECTIONS */
+
+router.get(
+  "/india/acts/:act/sections",
+  async (req: Request, res: Response) => {
+    try {
+      const actId = cleanString(req.params.act);
+
+      const limit = Math.min(
+        50,
+        Math.max(
+          1,
+          Number.parseInt(
+            String(req.query.limit ?? "10"),
+            10
+          ) || 10
+        )
+      );
+
+      const data = await getKanoonActSections(actId, {
+        limit,
+        starting_after:
+          cleanString(req.query.starting_after) || undefined
+      });
+
+      return res.json({
+        success: true,
+        jurisdiction: "INDIA",
+        provider: "Kanoon API",
+        sections: data.data,
+        normalizedSources:
+          data.data.map(normalizeKanoonSection),
+        pagination: {
+          hasMore: data.has_more,
+          nextUrl: data.next_url
+        }
+      });
+    } catch (error) {
+      return res.status(getErrorStatus(error)).json({
+        success: false,
+        jurisdiction: "INDIA",
+        message: getErrorMessage(error)
+      });
+    }
+  }
+);
+
+/* INDIA - INDIVIDUAL ACT SECTION */
+
+router.get(
+  "/india/acts/:act/sections/:number",
+  async (req: Request, res: Response) => {
+    try {
+      const actId = cleanString(req.params.act);
+      const sectionNumber =
+        cleanString(req.params.number);
+
+      const section = await getKanoonActSection(
+        actId,
+        sectionNumber
+      );
+
+      return res.json({
+        success: true,
+        jurisdiction: "INDIA",
+        provider: "Kanoon API",
+        section,
+        normalizedSource:
+          normalizeKanoonSection(section)
+      });
+    } catch (error) {
+      return res.status(getErrorStatus(error)).json({
+        success: false,
+        jurisdiction: "INDIA",
+        message: getErrorMessage(error)
+      });
+    }
+  }
+);
+
+/* ==========================================================================
    COURTLISTENER - USA CASE SEARCH
--------------------------------------------------------------------------- */
+========================================================================== */
 
 export async function searchCourtListener(
   query: string,
@@ -634,9 +1092,9 @@ export async function searchCourtListener(
   };
 }
 
-/* --------------------------------------------------------------------------
+/* ==========================================================================
    COURTLISTENER - USA JUDGMENT RETRIEVAL
--------------------------------------------------------------------------- */
+========================================================================== */
 
 export async function fetchCourtListenerJudgment(
   clusterId: string
@@ -694,8 +1152,10 @@ export async function fetchCourtListenerJudgment(
         if (reference.startsWith("http")) {
           const parsed = new URL(reference);
 
-          if (parsed.hostname !== "www.courtlistener.com" &&
-              parsed.hostname !== "courtlistener.com") {
+          if (
+            parsed.hostname !== "www.courtlistener.com" &&
+            parsed.hostname !== "courtlistener.com"
+          ) {
             throw new Error(
               "Invalid CourtListener opinion URL."
             );
@@ -768,9 +1228,9 @@ export async function fetchCourtListenerJudgment(
   };
 }
 
-/* --------------------------------------------------------------------------
+/* ==========================================================================
    UK NATIONAL ARCHIVES - CASE SEARCH
--------------------------------------------------------------------------- */
+========================================================================== */
 
 async function searchUKCaseLaw(
   query: string,
@@ -863,9 +1323,9 @@ function extractAtomEntries(xml: string): string[] {
   return extractXmlEntries(xml);
 }
 
-/* --------------------------------------------------------------------------
+/* ==========================================================================
    UK NATIONAL ARCHIVES - INDIVIDUAL JUDGMENT RETRIEVAL
--------------------------------------------------------------------------- */
+========================================================================== */
 
 async function fetchUKJudgment(
   documentUri: string
@@ -946,9 +1406,11 @@ router.get(
     return res.json({
       success: true,
       jurisdiction: "INDIA",
-      automatedSearch: false,
-      judgmentRetrieval: false,
-      sources: INDIA_SOURCES
+      automatedSearch: true,
+      judgmentRetrieval: true,
+      computationalAnalysis: false,
+      sources: INDIA_SOURCES,
+      connector: getKanoonConnectorStatus()
     });
   }
 );
@@ -1170,14 +1632,18 @@ router.get(
     return res.json({
       success: true,
       engine: "LawVise Global Case-Law Engine",
-      version: "1.0.0",
+      version: "1.1.0",
       status: "operational",
 
       jurisdictions: {
         INDIA: {
           sourceDirectory: true,
-          automatedSearch: false,
-          judgmentRetrieval: false
+          automatedSearch: true,
+          judgmentRetrieval: true,
+          computationalAnalysis: false,
+          provider: "Kanoon API",
+          coverage: "PARTIAL",
+          apiKeyRequired: false
         },
 
         USA: {
