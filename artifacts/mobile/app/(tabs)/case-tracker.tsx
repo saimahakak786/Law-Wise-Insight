@@ -88,12 +88,12 @@ export default function CaseTrackerScreen() {
 
   const setupAndroidNotificationChannel = async () => {
     if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('court-alerts-v2', {
+      await Notifications.setNotificationChannelAsync('court-alerts-v3', {
         name: 'Court & Hearing Alerts',
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 500, 500, 500],
         lightColor: '#C9A84C',
-        sound: 'court_alarm', // Matches raw resource court_alarm.mp3/wav
+        sound: 'court_alarm.mp3', // Matches raw resource court_alarm.mp3/wav
         enableLights: true,
         enableVibrate: true,
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
@@ -293,7 +293,7 @@ export default function CaseTrackerScreen() {
               trigger: {
                 type: Notifications.SchedulableTriggerInputTypes.DATE,
                 date: reminderTime,
-                channelId: 'court-alerts-v2',
+                channelId: 'court-alerts-v3',
               },
             });
             console.log(`Notification successfully scheduled for: ${reminderTime.toLocaleString()}`);
