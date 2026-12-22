@@ -1232,7 +1232,7 @@ export async function fetchCourtListenerJudgment(
    UK NATIONAL ARCHIVES - CASE SEARCH
 ========================================================================== */
 
-async function searchUKCaseLaw(
+export async function searchUKCaseLaw(
   query: string,
   page: number,
   pageSize: number
@@ -1327,7 +1327,7 @@ function extractAtomEntries(xml: string): string[] {
    UK NATIONAL ARCHIVES - INDIVIDUAL JUDGMENT RETRIEVAL
 ========================================================================== */
 
-async function fetchUKJudgment(
+export async function fetchUKJudgment(
   documentUri: string
 ): Promise<UKJudgmentDocument> {
   if (
