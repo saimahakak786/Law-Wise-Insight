@@ -130,12 +130,15 @@ interface NormalizedCourtListenerOpinion {
   sourceUrl: string | null;
 }
 
+/* UK search result now preserves the exact XML judgment URL. */
+
 interface UKSearchResult {
   id: string;
   title: string;
   date: string | null;
   uri: string;
   sourceUrl: string;
+  xmlUrl: string | null;
   jurisdiction: string;
 }
 
@@ -542,14 +545,28 @@ function extractXmlEntries(xml: string): string[] {
   );
 }
 
-function extractAtomLink(entry: string): string | null {
+/* Updated: can extract the exact AKN XML link from an Atom entry. */
+
+function extractAtomLink(
+  entry: string,
+  preferredType?: string
+): string | null {
   const links = entry.match(/<link\b[^>]*>/gi) || [];
 
   for (const link of links) {
-    const rel = getXmlAttribute(link, "rel");
     const href = getXmlAttribute(link, "href");
+    const type = getXmlAttribute(link, "type");
+    const rel = getXmlAttribute(link, "rel");
 
-    if (href && (!rel || rel === "alternate")) {
+    if (!href) continue;
+
+    if (rel && rel !== "alternate") continue;
+
+    if (preferredType) {
+      if (type === preferredType) {
+        return href;
+      }
+    } else if (!type || type === "text/html") {
       return href;
     }
   }
@@ -563,554 +580,350 @@ function extractTnaUri(entry: string): string | null {
     getXmlTag(entry, "uri")
   );
 }
+/* -------------------------------------------------------------------------- */
+/* INDIA — KANOON CONNECTOR                                                   */
+/* -------------------------------------------------------------------------- */
 
-/* ==========================================================================
-   INDIA - KANOON API
-========================================================================== */
+router.get("/india/coverage", async (_req: Request, res: Response) => {
+  try {
+    const coverage = await getKanoonCoverage();
+    return res.json({
+      success: true,
+      jurisdiction: "INDIA",
+      coverage,
+      connector: getKanoonConnectorStatus(),
+    });
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({
+      success: false,
+      error: getErrorMessage(error),
+    });
+  }
+});
 
-/* INDIA - LIVE API COVERAGE */
-
-router.get(
-  "/india/coverage",
-  async (_req: Request, res: Response) => {
-    try {
-      const coverage = await getKanoonCoverage();
-
-      return res.json({
-        success: true,
-        jurisdiction: "INDIA",
-        provider: "Kanoon API",
-        coverage
-      });
-    } catch (error) {
-      return res.status(getErrorStatus(error)).json({
+router.get("/india/search", async (req: Request, res: Response) => {
+  try {
+    const q = cleanString(req.query.q);
+    if (!q) {
+      return res.status(400).json({
         success: false,
-        jurisdiction: "INDIA",
-        message: getErrorMessage(error)
+        error: "Search query is required.",
       });
     }
+
+    const limit = validatePagination(req.query.limit, DEFAULT_PAGE_SIZE);
+    const page = cleanString(req.query.page) || undefined;
+
+    const results = await searchKanoonJudgments({
+      q,
+      court: cleanString(req.query.court) || undefined,
+      case_type: cleanString(req.query.case_type) || undefined,
+      cnr: cleanString(req.query.cnr) || undefined,
+      from: cleanString(req.query.from) || undefined,
+      to: cleanString(req.query.to) || undefined,
+      limit,
+      page,
+    });
+
+    const normalized = normalizeKanoonJudgments(results);
+
+    return res.json({
+      success: true,
+      jurisdiction: "INDIA",
+      query: q,
+      count: normalized.length,
+      results: normalized,
+      notice:
+        "Search results are retrieved from the connected legal source. Verify the original judgment before relying on it.",
+    });
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({
+      success: false,
+      error: getErrorMessage(error),
+    });
   }
-);
+});
 
-/* INDIA - JUDGMENT SEARCH */
+router.get("/india/judgments", async (req: Request, res: Response) => {
+  try {
+    const limit = validatePagination(req.query.limit, DEFAULT_PAGE_SIZE);
 
-router.get(
-  "/india/search",
-  async (req: Request, res: Response) => {
-    try {
-      const q = cleanString(req.query.q);
+    const results = await listKanoonJudgments({
+      court: cleanString(req.query.court) || undefined,
+      case_type: cleanString(req.query.case_type) || undefined,
+      cnr: cleanString(req.query.cnr) || undefined,
+      from: cleanString(req.query.from) || undefined,
+      to: cleanString(req.query.to) || undefined,
+      limit,
+      starting_after: cleanString(req.query.starting_after) || undefined,
+    });
 
-      if (!q) {
-        return res.status(400).json({
-          success: false,
-          message: "A judgment search query is required."
-        });
-      }
-
-      const limit = Math.min(
-        100,
-        Math.max(
-          1,
-          Number.parseInt(
-            String(req.query.limit ?? "20"),
-            10
-          ) || 20
-        )
-      );
-
-      const data = await searchKanoonJudgments({
-        q,
-        court: cleanString(req.query.court) || undefined,
-        case_type:
-          cleanString(req.query.case_type) || undefined,
-        cnr: cleanString(req.query.cnr) || undefined,
-        from: cleanString(req.query.from) || undefined,
-        to: cleanString(req.query.to) || undefined,
-        limit,
-        page: cleanString(req.query.page) || undefined
-      });
-
-      return res.json({
-        success: true,
-        jurisdiction: "INDIA",
-        provider: "Kanoon API",
-        query: q,
-        results: data.data,
-        normalizedSources:
-          normalizeKanoonJudgments(data.data),
-        match: data.match,
-        hints: data.hints,
-        searchedFields: data.searched_fields,
-        pagination: {
-          hasMore: data.has_more,
-          nextPage: data.next_page,
-          nextUrl: data.next_url
-        },
-        notice: data.notice
-      });
-    } catch (error) {
-      return res.status(getErrorStatus(error)).json({
-        success: false,
-        jurisdiction: "INDIA",
-        message: getErrorMessage(error)
-      });
-    }
+    return res.json({
+      success: true,
+      jurisdiction: "INDIA",
+      results: normalizeKanoonJudgments(results),
+    });
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({
+      success: false,
+      error: getErrorMessage(error),
+    });
   }
-);
+});
 
-/* INDIA - LIST JUDGMENTS */
+router.get("/india/judgment/:id", async (req: Request, res: Response) => {
+  try {
+    const judgment = await getKanoonJudgment(req.params.id);
 
-router.get(
-  "/india/judgments",
-  async (req: Request, res: Response) => {
-    try {
-      const limit = Math.min(
-        100,
-        Math.max(
-          1,
-          Number.parseInt(
-            String(req.query.limit ?? "20"),
-            10
-          ) || 20
-        )
-      );
-
-      const data = await listKanoonJudgments({
-        court: cleanString(req.query.court) || undefined,
-        case_type:
-          cleanString(req.query.case_type) || undefined,
-        cnr: cleanString(req.query.cnr) || undefined,
-        from: cleanString(req.query.from) || undefined,
-        to: cleanString(req.query.to) || undefined,
-        limit,
-        starting_after:
-          cleanString(req.query.starting_after) || undefined
-      });
-
-      return res.json({
-        success: true,
-        jurisdiction: "INDIA",
-        provider: "Kanoon API",
-        results: data.data,
-        pagination: {
-          hasMore: data.has_more,
-          nextUrl: data.next_url
-        },
-        notice: data.notice
-      });
-    } catch (error) {
-      return res.status(getErrorStatus(error)).json({
-        success: false,
-        jurisdiction: "INDIA",
-        message: getErrorMessage(error)
-      });
-    }
+    return res.json({
+      success: true,
+      jurisdiction: "INDIA",
+      judgment: normalizeKanoonJudgment(judgment),
+    });
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({
+      success: false,
+      error: getErrorMessage(error),
+    });
   }
-);
-
-/* INDIA - INDIVIDUAL JUDGMENT */
-
-router.get(
-  "/india/judgment/:id",
-  async (req: Request, res: Response) => {
-    try {
-      const id = cleanString(req.params.id);
-
-      if (!id) {
-        return res.status(400).json({
-          success: false,
-          message: "Judgment ID is required."
-        });
-      }
-
-      const judgment = await getKanoonJudgment(id);
-
-      return res.json({
-        success: true,
-        jurisdiction: "INDIA",
-        provider: "Kanoon API",
-        judgment,
-        normalizedSource:
-          normalizeKanoonJudgment(judgment)
-      });
-    } catch (error) {
-      return res.status(getErrorStatus(error)).json({
-        success: false,
-        jurisdiction: "INDIA",
-        message: getErrorMessage(error)
-      });
-    }
-  }
-);
-
-/* INDIA - FULL JUDGMENT TEXT */
+});
 
 router.get(
   "/india/judgment/:id/text",
   async (req: Request, res: Response) => {
     try {
-      const id = cleanString(req.params.id);
-
-      if (!id) {
-        return res.status(400).json({
-          success: false,
-          message: "Judgment ID is required."
-        });
-      }
-
-      const judgmentText =
-        await getKanoonJudgmentText(id);
+      const judgment = await getKanoonJudgmentText(req.params.id);
 
       return res.json({
         success: true,
         jurisdiction: "INDIA",
-        provider: "Kanoon API",
-        judgmentText,
-        pageCount: judgmentText.page_count,
-        pages: judgmentText.pages,
-        source: judgmentText.source,
-        notice: judgmentText.notice
+        judgment,
       });
     } catch (error) {
       return res.status(getErrorStatus(error)).json({
         success: false,
-        jurisdiction: "INDIA",
-        message: getErrorMessage(error)
+        error: getErrorMessage(error),
       });
     }
   }
 );
 
-/* INDIA - LIST ACTS */
+/* -------------------------------------------------------------------------- */
+/* INDIA — LEGISLATION                                                        */
+/* -------------------------------------------------------------------------- */
 
-router.get(
-  "/india/acts",
-  async (_req: Request, res: Response) => {
-    try {
-      const data = await getKanoonActs();
+router.get("/india/acts", async (req: Request, res: Response) => {
+  try {
+    const results = await getKanoonActs({
+      limit: validatePagination(req.query.limit, DEFAULT_PAGE_SIZE),
+      page: cleanString(req.query.page) || undefined,
+    });
 
-      return res.json({
-        success: true,
-        jurisdiction: "INDIA",
-        provider: "Kanoon API",
-        acts: data.data,
-        normalizedActs:
-          data.data.map(normalizeKanoonAct)
-      });
-    } catch (error) {
-      return res.status(getErrorStatus(error)).json({
+    return res.json({
+      success: true,
+      jurisdiction: "INDIA",
+      results: Array.isArray(results)
+        ? results.map((item: any) => normalizeKanoonAct(item))
+        : results,
+    });
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({
+      success: false,
+      error: getErrorMessage(error),
+    });
+  }
+});
+
+router.get("/india/acts/search", async (req: Request, res: Response) => {
+  try {
+    const q = cleanString(req.query.q);
+
+    if (!q) {
+      return res.status(400).json({
         success: false,
-        jurisdiction: "INDIA",
-        message: getErrorMessage(error)
+        error: "Act search query is required.",
       });
     }
-  }
-);
 
-/*
-   IMPORTANT:
-   The /india/acts/search route must appear before
-   /india/acts/:act to prevent "search" being treated as an Act ID.
-*/
+    const status = cleanString(req.query.status);
 
-/* INDIA - SEARCH ACTS */
-
-router.get(
-  "/india/acts/search",
-  async (req: Request, res: Response) => {
-    try {
-      const q = cleanString(req.query.q);
-
-      if (!q) {
-        return res.status(400).json({
-          success: false,
-          message: "An Act search query is required."
-        });
-      }
-
-      const limit = Math.min(
-        50,
-        Math.max(
-          1,
-          Number.parseInt(
-            String(req.query.limit ?? "10"),
-            10
-          ) || 10
-        )
-      );
-
-      const status = cleanString(req.query.status);
-
-      if (
-        status &&
-        !["in_force", "omitted", "repealed"].includes(status)
-      ) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid Act status."
-        });
-      }
-
-      const data = await searchKanoonStatutes(q, {
-        act: cleanString(req.query.act) || undefined,
-        status: status
-          ? status as "in_force" | "omitted" | "repealed"
-          : undefined,
-        limit
-      });
-
-      return res.json({
-        success: true,
-        jurisdiction: "INDIA",
-        provider: "Kanoon API",
-        query: q,
-        acts: data.data
-      });
-    } catch (error) {
-      return res.status(getErrorStatus(error)).json({
+    if (
+      status &&
+      !["in_force", "omitted", "repealed"].includes(status)
+    ) {
+      return res.status(400).json({
         success: false,
-        jurisdiction: "INDIA",
-        message: getErrorMessage(error)
+        error: "Invalid act status.",
       });
     }
+
+    const results = await searchKanoonStatutes({
+      q,
+      status: status || undefined,
+      limit: validatePagination(req.query.limit, DEFAULT_PAGE_SIZE),
+      page: cleanString(req.query.page) || undefined,
+    });
+
+    return res.json({
+      success: true,
+      jurisdiction: "INDIA",
+      query: q,
+      results: Array.isArray(results)
+        ? results.map((item: any) => normalizeKanoonAct(item))
+        : results,
+    });
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({
+      success: false,
+      error: getErrorMessage(error),
+    });
   }
-);
+});
 
-/* INDIA - INDIVIDUAL ACT */
+router.get("/india/acts/:act", async (req: Request, res: Response) => {
+  try {
+    const act = await getKanoonAct(req.params.act);
 
-router.get(
-  "/india/acts/:act",
-  async (req: Request, res: Response) => {
-    try {
-      const actId = cleanString(req.params.act);
-
-      if (!actId) {
-        return res.status(400).json({
-          success: false,
-          message: "Act ID is required."
-        });
-      }
-
-      const act = await getKanoonAct(actId);
-
-      return res.json({
-        success: true,
-        jurisdiction: "INDIA",
-        provider: "Kanoon API",
-        act,
-        normalizedSource: normalizeKanoonAct(act)
-      });
-    } catch (error) {
-      return res.status(getErrorStatus(error)).json({
-        success: false,
-        jurisdiction: "INDIA",
-        message: getErrorMessage(error)
-      });
-    }
+    return res.json({
+      success: true,
+      jurisdiction: "INDIA",
+      act: normalizeKanoonAct(act),
+    });
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({
+      success: false,
+      error: getErrorMessage(error),
+    });
   }
-);
-
-/* INDIA - ACT SECTIONS */
+});
 
 router.get(
   "/india/acts/:act/sections",
   async (req: Request, res: Response) => {
     try {
-      const actId = cleanString(req.params.act);
-
-      const limit = Math.min(
-        50,
-        Math.max(
-          1,
-          Number.parseInt(
-            String(req.query.limit ?? "10"),
-            10
-          ) || 10
-        )
-      );
-
-      const data = await getKanoonActSections(actId, {
-        limit,
-        starting_after:
-          cleanString(req.query.starting_after) || undefined
-      });
+      const sections = await getKanoonActSections(req.params.act);
 
       return res.json({
         success: true,
         jurisdiction: "INDIA",
-        provider: "Kanoon API",
-        sections: data.data,
-        normalizedSources:
-          data.data.map(normalizeKanoonSection),
-        pagination: {
-          hasMore: data.has_more,
-          nextUrl: data.next_url
-        }
+        sections: Array.isArray(sections)
+          ? sections.map((item: any) => normalizeKanoonSection(item))
+          : sections,
       });
     } catch (error) {
       return res.status(getErrorStatus(error)).json({
         success: false,
-        jurisdiction: "INDIA",
-        message: getErrorMessage(error)
+        error: getErrorMessage(error),
       });
     }
   }
 );
-
-/* INDIA - INDIVIDUAL ACT SECTION */
 
 router.get(
   "/india/acts/:act/sections/:number",
   async (req: Request, res: Response) => {
     try {
-      const actId = cleanString(req.params.act);
-      const sectionNumber =
-        cleanString(req.params.number);
-
       const section = await getKanoonActSection(
-        actId,
-        sectionNumber
+        req.params.act,
+        req.params.number
       );
 
       return res.json({
         success: true,
         jurisdiction: "INDIA",
-        provider: "Kanoon API",
-        section,
-        normalizedSource:
-          normalizeKanoonSection(section)
+        section: normalizeKanoonSection(section),
       });
     } catch (error) {
       return res.status(getErrorStatus(error)).json({
         success: false,
-        jurisdiction: "INDIA",
-        message: getErrorMessage(error)
+        error: getErrorMessage(error),
       });
     }
   }
 );
 
-/* ==========================================================================
-   COURTLISTENER - USA CASE SEARCH
-========================================================================== */
+/* -------------------------------------------------------------------------- */
+/* USA — COURTLISTENER SEARCH                                                 */
+/* -------------------------------------------------------------------------- */
 
-export async function searchCourtListener(
+async function searchCourtListener(
   query: string,
   pageSize: number,
   page: number
-): Promise<{
-  count: number;
-  next: string | null;
-  results: CaseSearchResult[];
-}> {
+): Promise<CaseSearchResult[]> {
   const token = process.env.COURTLISTENER_API_TOKEN;
 
   if (!token) {
-    throw new Error(
-      "CourtListener API token is not configured. Add COURTLISTENER_API_TOKEN to the Render environment variables."
-    );
+    throw new Error("CourtListener API token is not configured.");
   }
 
-  const params = new URLSearchParams();
-
-  params.set("q", query);
-  params.set("type", "o");
-  params.set("order_by", "dateFiled desc");
-  params.set("page", String(page));
-  params.set("page_size", String(pageSize));
-
-  const url =
-    `${COURTLISTENER_API}/search/?${params.toString()}`;
-
-  const data =
-    await fetchJson<CourtListenerSearchResponse>(
-      url,
-      {
-        Authorization: `Token ${token}`,
-        Accept: "application/json"
-      }
-    );
-
-  const results = (data.results || []).map((item) => {
-    const clusterId =
-      item.cluster_id ??
-      item.id ??
-      0;
-
-    const relativeUrl = cleanString(item.absolute_url);
-
-    const sourceUrl = relativeUrl
-      ? new URL(
-          relativeUrl,
-          COURTLISTENER_WEBSITE
-        ).toString()
-      : `${COURTLISTENER_WEBSITE}/`;
-
-    const citations = Array.isArray(item.citation)
-      ? item.citation.join("; ")
-      : null;
-
-    return {
-      id: String(clusterId),
-
-      caseName:
-        cleanString(item.caseName) ||
-        cleanString(item.case_name) ||
-        "Case name not provided",
-
-      court:
-        cleanString(item.court) ||
-        "Court not specified",
-
-      date:
-        cleanString(item.dateFiled) ||
-        cleanString(item.date_filed) ||
-        null,
-
-      citation: citations,
-
-      docketNumber:
-        cleanString(item.docketNumber) ||
-        cleanString(item.docket_number) ||
-        null,
-
-      source: "CourtListener",
-      sourceUrl,
-
-      judgmentUrl: clusterId
-        ? `/usa/judgment/${clusterId}`
-        : null,
-
-      jurisdiction: "USA"
-    };
+  const params = new URLSearchParams({
+    q: query,
+    type: "o",
+    order_by: "dateFiled desc",
+    page: String(page),
+    page_size: String(pageSize),
   });
 
-  return {
-    count: data.count || results.length,
-    next: data.next || null,
-    results
-  };
+  const data = await fetchJson<CourtListenerSearchResponse>(
+    `${COURTLISTENER_API}/search/?${params.toString()}`,
+    {
+      headers: {
+        Authorization: `Token ${token}`,
+        Accept: "application/json",
+      },
+    }
+  );
+
+  return (data.results || []).map((item: any) => {
+    const clusterId =
+      item.cluster_id ??
+      item.cluster?.id ??
+      item.id;
+
+    const id = String(clusterId ?? item.id ?? "");
+
+    return {
+      id,
+      jurisdiction: "USA",
+      caseName:
+        item.caseName ||
+        item.case_name ||
+        item.opinions?.[0]?.case_name ||
+        "Untitled case",
+      court:
+        item.court ||
+        item.court_id ||
+        "United States Court",
+      date:
+        item.dateFiled ||
+        item.date_filed ||
+        item.date_created ||
+        null,
+      citation:
+        item.citation ||
+        item.citations?.[0] ||
+        null,
+      docket:
+        item.docketNumber ||
+        item.docket_number ||
+        null,
+      source: "CourtListener",
+      sourceUrl: `${COURTLISTENER_WEBSITE}/`,
+      judgmentUrl: `/usa/judgment/${encodeURIComponent(id)}`,
+    };
+  });
 }
 
-/* ==========================================================================
-   COURTLISTENER - USA JUDGMENT RETRIEVAL
-========================================================================== */
+/* -------------------------------------------------------------------------- */
+/* USA — COURTLISTENER JUDGMENT RETRIEVAL                                      */
+/* -------------------------------------------------------------------------- */
 
-export async function fetchCourtListenerJudgment(
-  clusterId: string
-): Promise<{
-  jurisdiction: string;
-  source: string;
-  cluster: Record<string, unknown>;
-  opinions: NormalizedCourtListenerOpinion[];
-  sourceUrl: string;
-}> {
+async function fetchCourtListenerJudgment(clusterId: string) {
   const token = process.env.COURTLISTENER_API_TOKEN;
 
   if (!token) {
-    throw new Error(
-      "CourtListener API token is not configured."
-    );
+    throw new Error("CourtListener API token is not configured.");
   }
 
   if (!/^\d+$/.test(clusterId)) {
@@ -1119,562 +932,619 @@ export async function fetchCourtListenerJudgment(
 
   const headers = {
     Authorization: `Token ${token}`,
-    Accept: "application/json"
+    Accept: "application/json",
   };
 
-  const cluster =
-    await fetchJson<Record<string, unknown>>(
-      `${COURTLISTENER_API}/clusters/${clusterId}/`,
-      headers
-    );
+  const cluster = await fetchJson<any>(
+    `${COURTLISTENER_API}/clusters/${encodeURIComponent(clusterId)}/`,
+    { headers }
+  );
 
-  const subOpinions = Array.isArray(cluster.sub_opinions)
+  const opinionReferences: any[] = Array.isArray(cluster.sub_opinions)
     ? cluster.sub_opinions
     : [];
 
-  const opinions: NormalizedCourtListenerOpinion[] = [];
+  const opinions: any[] = [];
 
-  for (const opinionValue of subOpinions) {
-    try {
-      let opinion: CourtListenerOpinion;
+  for (const reference of opinionReferences) {
+    let opinion: any = reference;
+
+    if (typeof reference === "string") {
+      const referenceUrl = new URL(reference, COURTLISTENER_API);
 
       if (
-        typeof opinionValue === "object" &&
-        opinionValue !== null
+        referenceUrl.protocol !== "https:" ||
+        referenceUrl.hostname !== "www.courtlistener.com"
       ) {
-        opinion =
-          opinionValue as CourtListenerOpinion;
-      } else {
-        const reference = String(opinionValue);
-
-        let opinionUrl: string;
-
-        if (reference.startsWith("http")) {
-          const parsed = new URL(reference);
-
-          if (
-            parsed.hostname !== "www.courtlistener.com" &&
-            parsed.hostname !== "courtlistener.com"
-          ) {
-            throw new Error(
-              "Invalid CourtListener opinion URL."
-            );
-          }
-
-          opinionUrl = reference;
-        } else if (reference.startsWith("/")) {
-          opinionUrl = new URL(
-            reference,
-            COURTLISTENER_WEBSITE
-          ).toString();
-        } else {
-          opinionUrl =
-            `${COURTLISTENER_API}/opinions/${encodeURIComponent(reference)}/`;
-        }
-
-        opinion =
-          await fetchJson<CourtListenerOpinion>(
-            opinionUrl,
-            headers
-          );
-      }
-
-      const plainText = cleanString(opinion.plain_text);
-
-      const htmlText =
-        cleanString(opinion.html_with_citations) ||
-        cleanString(opinion.html_lawbox) ||
-        cleanString(opinion.html) ||
-        cleanString(opinion.xml_harvard);
-
-      const judgmentText =
-        plainText || normalizeOpinionHtml(htmlText);
-
-      if (!judgmentText) {
         continue;
       }
 
-      let sourceUrl: string | null = null;
+      opinion = await fetchJson<any>(referenceUrl.toString(), { headers });
+    } else if (reference && typeof reference === "object") {
+      const apiUrl =
+        reference.resource_uri ||
+        reference.absolute_url ||
+        reference.url;
 
-      if (opinion.absolute_url) {
-        sourceUrl = new URL(
-          String(opinion.absolute_url),
-          COURTLISTENER_WEBSITE
-        ).toString();
+      if (
+        typeof apiUrl === "string" &&
+        apiUrl.startsWith("http")
+      ) {
+        const referenceUrl = new URL(apiUrl);
+
+        if (
+          referenceUrl.protocol !== "https:" ||
+          referenceUrl.hostname !== "www.courtlistener.com"
+        ) {
+          continue;
+        }
+
+        opinion = await fetchJson<any>(referenceUrl.toString(), {
+          headers,
+        });
       }
-
-      opinions.push({
-        opinionId: String(opinion.id ?? ""),
-        judgmentText,
-        sourceUrl
-      });
-    } catch (error) {
-      console.error(
-        `Could not retrieve a CourtListener opinion for cluster ${clusterId}:`,
-        error
-      );
-
-      continue;
     }
+
+    const opinionText =
+      opinion.plain_text ||
+      normalizeOpinionHtml(opinion.html_with_citations || opinion.html || "");
+
+    opinions.push({
+      id: opinion.id ?? null,
+      type: opinion.type ?? null,
+      author: opinion.author ?? null,
+      dateCreated: opinion.date_created ?? null,
+      text: opinionText,
+      sourceUrl:
+        typeof opinion.absolute_url === "string"
+          ? `${COURTLISTENER_WEBSITE}${opinion.absolute_url}`
+          : null,
+    });
   }
 
   return {
+    success: true,
     jurisdiction: "USA",
     source: "CourtListener",
-    cluster,
+    cluster: {
+      id: cluster.id,
+      caseName:
+        cluster.case_name ||
+        cluster.caseName ||
+        "Untitled case",
+      dateFiled:
+        cluster.date_filed ||
+        cluster.dateFiled ||
+        null,
+      docketNumber:
+        cluster.docket_number ||
+        cluster.docketNumber ||
+        null,
+      citations: cluster.citations || [],
+      court: cluster.court || null,
+    },
     opinions,
-    sourceUrl:
-      `${COURTLISTENER_WEBSITE}/?type=o&cluster_id=${clusterId}`
+    sourceUrl: `${COURTLISTENER_WEBSITE}/`,
   };
 }
-
-/* ==========================================================================
-   UK NATIONAL ARCHIVES - CASE SEARCH
-========================================================================== */
-
-export async function searchUKCaseLaw(
-  query: string,
-  page: number,
-  pageSize: number
-): Promise<{
-  query: string;
-  page: number;
-  results: UKSearchResult[];
-  source: string;
-  computationalAnalysisEnabled: boolean;
-}> {
-  const params = new URLSearchParams();
-
-  params.set("query", query);
-  params.set("page", String(page));
-
-  const url =
-    `${UK_CASELAW_API}/atom.xml?${params.toString()}`;
-
-  const xml = await fetchText(url, {
-    Accept:
-      "application/atom+xml, application/xml, text/xml"
-  });
-
-  const entries = extractAtomEntries(xml);
-
-  const results: UKSearchResult[] = entries
-    .slice(0, pageSize)
-    .map((entry, index) => {
-      const title =
-        getXmlTag(entry, "title") ||
-        "Untitled judgment";
-
-      const id =
-        getXmlTag(entry, "id") ||
-        "";
-
-      const updated =
-        getXmlTag(entry, "updated") ||
-        getXmlTag(entry, "published");
-
-      const tnaUri = extractTnaUri(entry);
-      const link = extractAtomLink(entry);
-      let uri = tnaUri || link || id;
-
-      if (uri.startsWith(UK_CASELAW_API)) {
-        uri = uri.substring(UK_CASELAW_API.length);
-      } else if (uri.startsWith("http")) {
-        try {
-          const parsed = new URL(uri);
-
-          if (
-            parsed.hostname !==
-            "caselaw.nationalarchives.gov.uk"
-          ) {
-            uri = "";
-          } else {
-            uri = parsed.pathname;
-          }
-        } catch {
-          uri = "";
-        }
-      }
-
-      return {
-        id: `${page}-${index + 1}`,
-        title,
-        date: updated || null,
-        uri,
-        sourceUrl: uri
-          ? `${UK_CASELAW_API}${uri.startsWith("/") ? "" : "/"}${uri}`
-          : UK_CASELAW_API,
-        jurisdiction: "UK"
-      };
-    })
-    .filter((item) => Boolean(item.uri));
-
-  return {
-    query,
-    page,
-    results,
-    source: "The National Archives - Find Case Law",
-    computationalAnalysisEnabled:
-      UK_COMPUTATIONAL_ANALYSIS_ENABLED
-  };
-}
+/* -------------------------------------------------------------------------- */
+/* UK — NATIONAL ARCHIVES FIND CASE LAW                                       */
+/* -------------------------------------------------------------------------- */
 
 function extractAtomEntries(xml: string): string[] {
   return extractXmlEntries(xml);
 }
 
-/* ==========================================================================
-   UK NATIONAL ARCHIVES - INDIVIDUAL JUDGMENT RETRIEVAL
-========================================================================== */
+function getSafeUKUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
 
-export async function fetchUKJudgment(
-  documentUri: string
-): Promise<UKJudgmentDocument> {
-  if (
-    !documentUri ||
-    typeof documentUri !== "string"
-  ) {
-    throw new Error(
-      "A valid UK judgment URI is required."
-    );
-  }
-
-  let uri = documentUri.trim();
-
-  if (uri.startsWith(UK_CASELAW_API)) {
-    uri = uri.substring(UK_CASELAW_API.length);
-  } else if (uri.startsWith("http")) {
-    const parsed = new URL(uri);
+  try {
+    const parsed = new URL(value, UK_CASELAW_API);
 
     if (
-      parsed.hostname !==
-      "caselaw.nationalarchives.gov.uk"
+      parsed.protocol !== "https:" ||
+      parsed.hostname !== "caselaw.nationalarchives.gov.uk"
     ) {
-      throw new Error(
-        "The judgment URI must belong to the National Archives Find Case Law service."
-      );
+      return null;
     }
 
-    uri = parsed.pathname;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function getSafeUKXmlUrl(
+  value: string | null | undefined
+): string | null {
+  const safeUrl = getSafeUKUrl(value);
+
+  if (!safeUrl) return null;
+
+  try {
+    const parsed = new URL(safeUrl);
+
+    if (!parsed.pathname.endsWith("/data.xml")) {
+      return null;
+    }
+
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+async function searchUKCaseLaw(
+  query: string,
+  page: number,
+  pageSize: number
+): Promise<UKSearchResult[]> {
+  const params = new URLSearchParams({
+    query,
+    page: String(page),
+  });
+
+  const feedUrl =
+    `${UK_CASELAW_API}/atom.xml?${params.toString()}`;
+
+  const xml = await fetchText(feedUrl, {
+    headers: {
+      Accept: "application/atom+xml, application/xml, text/xml",
+    },
+  });
+
+  const entries = extractAtomEntries(xml);
+
+  return entries.slice(0, pageSize).map((entry) => {
+    const title =
+      getXmlTag(entry, "title") ||
+      "Untitled judgment";
+
+    const id =
+      getXmlTag(entry, "id") ||
+      "";
+
+    const updated =
+      getXmlTag(entry, "updated") ||
+      getXmlTag(entry, "published") ||
+      null;
+
+    const tnaUri = extractTnaUri(entry);
+
+    // HTML or normal alternate link.
+    const htmlLink = extractAtomLink(entry);
+
+    // Exact XML judgment link supplied by the Atom feed.
+    const xmlLink = extractAtomLink(
+      entry,
+      "application/akn+xml"
+    );
+
+    const safeHtmlLink = getSafeUKUrl(htmlLink);
+    const safeXmlLink = getSafeUKXmlUrl(xmlLink);
+
+    let uri = tnaUri || id;
+
+    if (uri) {
+      try {
+        if (uri.startsWith("http")) {
+          const parsed = new URL(uri);
+
+          if (
+            parsed.protocol === "https:" &&
+            parsed.hostname === "caselaw.nationalarchives.gov.uk"
+          ) {
+            uri = parsed.pathname;
+          } else {
+            uri = "";
+          }
+        }
+      } catch {
+        uri = "";
+      }
+    }
+
+    if (uri && !uri.startsWith("/")) {
+      uri = `/${uri}`;
+    }
+
+    return {
+      id: id || uri,
+      title,
+      date: updated,
+      uri,
+      sourceUrl:
+        safeHtmlLink ||
+        (uri ? `${UK_CASELAW_API}${uri}` : UK_CASELAW_API),
+      xmlUrl: safeXmlLink,
+      jurisdiction: "UK",
+    };
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* UK — JUDGMENT XML RETRIEVAL                                                */
+/* -------------------------------------------------------------------------- */
+
+async function fetchUKJudgment(
+  documentUri: string,
+  xmlUrl?: string
+): Promise<UKJudgmentDocument> {
+  if (!documentUri || typeof documentUri !== "string") {
+    throw new Error("A UK judgment document URI is required.");
   }
 
-  if (!uri.startsWith("/")) {
-    uri = `/${uri}`;
+  let safeDocumentUri = documentUri.trim();
+  let documentUrl: string;
+
+  /*
+   * Preferred method:
+   * Use the exact application/akn+xml URL returned by the Atom feed.
+   * This avoids constructing an incorrect URL from a UUID.
+   */
+
+  if (xmlUrl) {
+    const safeXmlUrl = getSafeUKXmlUrl(xmlUrl);
+
+    if (!safeXmlUrl) {
+      throw new Error("Invalid UK judgment XML URL.");
+    }
+
+    documentUrl = safeXmlUrl;
+
+    const parsedXmlUrl = new URL(safeXmlUrl);
+
+    safeDocumentUri = parsedXmlUrl.pathname.replace(
+      /\/data\.xml$/,
+      ""
+    );
+  } else {
+    /*
+     * Backward-compatible fallback:
+     * Construct /data.xml from the supplied document URI.
+     */
+
+    if (safeDocumentUri.startsWith("http")) {
+      let parsed: URL;
+
+      try {
+        parsed = new URL(safeDocumentUri);
+      } catch {
+        throw new Error("Invalid UK judgment document URL.");
+      }
+
+      if (
+        parsed.protocol !== "https:" ||
+        parsed.hostname !== "caselaw.nationalarchives.gov.uk"
+      ) {
+        throw new Error("UK judgment URL is not from the National Archives.");
+      }
+
+      safeDocumentUri = parsed.pathname;
+    }
+
+    if (
+      !safeDocumentUri.startsWith("/") ||
+      safeDocumentUri.includes("..") ||
+      safeDocumentUri.includes("\\") ||
+      safeDocumentUri.includes("\0")
+    ) {
+      throw new Error("Invalid UK judgment document URI.");
+    }
+
+    safeDocumentUri = safeDocumentUri.replace(/\/+$/, "");
+
+    if (safeDocumentUri.endsWith("/data.xml")) {
+      documentUrl = `${UK_CASELAW_API}${safeDocumentUri}`;
+      safeDocumentUri = safeDocumentUri.replace(/\/data\.xml$/, "");
+    } else {
+      documentUrl =
+        `${UK_CASELAW_API}${safeDocumentUri}/data.xml`;
+    }
   }
 
-  if (
-    uri.includes("..") ||
-    uri.includes("\\") ||
-    uri.includes("\0")
-  ) {
-    throw new Error("Invalid judgment URI.");
-  }
-
-  const url =
-    `${UK_CASELAW_API}${uri}/data.xml`;
-
-  const xml = await fetchText(url, {
-    Accept: "application/xml, text/xml"
+  const xml = await fetchText(documentUrl, {
+    headers: {
+      Accept: "application/akn+xml, application/xml, text/xml",
+    },
   });
 
   const title =
     getXmlTag(xml, "FRBRname") ||
     getXmlTag(xml, "docTitle") ||
     getXmlTag(xml, "title") ||
-    "UK judgment";
+    "Untitled UK judgment";
 
   return {
-    title,
-    uri,
-    contentType: "application/xml",
+    jurisdiction: "UK",
+    title: decodeXml(title),
+    uri: safeDocumentUri,
     xml,
-    source:
-      "The National Archives - Find Case Law",
-    jurisdiction: "UK"
+    source: "The National Archives — Find Case Law",
+    sourceUrl: `${UK_CASELAW_API}${safeDocumentUri}`,
+    xmlUrl: documentUrl,
   };
 }
+/* -------------------------------------------------------------------------- */
+/* INDIA — SOURCE DIRECTORY                                                   */
+/* -------------------------------------------------------------------------- */
 
-/* ==========================================================================
-   API ROUTES
-========================================================================== */
+router.get("/india/sources", (_req: Request, res: Response) => {
+  return res.json({
+    success: true,
+    jurisdiction: "INDIA",
+    automatedSearch: true,
+    judgmentRetrieval: true,
+    computationalAnalysis: false,
+    sources: JURISDICTION_SOURCES.INDIA,
+    connector: getKanoonConnectorStatus(),
+  });
+});
 
-/* INDIA SOURCES */
+/* -------------------------------------------------------------------------- */
+/* USA — SOURCE DIRECTORY                                                     */
+/* -------------------------------------------------------------------------- */
 
-router.get(
-  "/india/sources",
-  (_req: Request, res: Response) => {
-    return res.json({
-      success: true,
-      jurisdiction: "INDIA",
-      automatedSearch: true,
-      judgmentRetrieval: true,
-      computationalAnalysis: false,
-      sources: INDIA_SOURCES,
-      connector: getKanoonConnectorStatus()
-    });
-  }
-);
+router.get("/usa/sources", (_req: Request, res: Response) => {
+  return res.json({
+    success: true,
+    jurisdiction: "USA",
+    automatedSearch: true,
+    judgmentRetrieval: true,
+    computationalAnalysis: false,
+    tokenConfigured: Boolean(process.env.COURTLISTENER_API_TOKEN),
+    sources: JURISDICTION_SOURCES.USA,
+  });
+});
 
-/* USA SOURCES */
+/* -------------------------------------------------------------------------- */
+/* USA — SEARCH ROUTE                                                         */
+/* -------------------------------------------------------------------------- */
 
-router.get(
-  "/usa/sources",
-  (_req: Request, res: Response) => {
+router.get("/usa/search", async (req: Request, res: Response) => {
+  try {
+    const query = cleanString(req.query.q);
+
+    if (!query) {
+      return res.status(400).json({
+        success: false,
+        error: "Search query is required.",
+      });
+    }
+
+    const page = validatePagination(req.query.page, 1);
+    const pageSize = validatePagination(
+      req.query.limit,
+      DEFAULT_PAGE_SIZE
+    );
+
+    const results = await searchCourtListener(
+      query,
+      Math.min(pageSize, MAX_PAGE_SIZE),
+      page
+    );
+
     return res.json({
       success: true,
       jurisdiction: "USA",
-      automatedSearch: true,
-      judgmentRetrieval: true,
-      tokenConfigured: Boolean(
-        process.env.COURTLISTENER_API_TOKEN
-      ),
-      sources: USA_SOURCES
+      query,
+      count: results.length,
+      page,
+      results,
+      source: "CourtListener",
+    });
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({
+      success: false,
+      error: getErrorMessage(error),
     });
   }
-);
+});
 
-/* USA CASE SEARCH */
-
-router.get(
-  "/usa/search",
-  async (req: Request, res: Response) => {
-    try {
-      const query = cleanString(req.query.q);
-
-      if (!query) {
-        return res.status(400).json({
-          success: false,
-          message: "A search query is required."
-        });
-      }
-
-      const { page, pageSize } =
-        validatePagination(
-          req.query.page,
-          req.query.pageSize
-        );
-
-      const data = await searchCourtListener(
-        query,
-        pageSize,
-        page
-      );
-
-      return res.json({
-        success: true,
-        jurisdiction: "USA",
-        query,
-        ...data
-      });
-    } catch (error) {
-      return res.status(getErrorStatus(error)).json({
-        success: false,
-        jurisdiction: "USA",
-        message: getErrorMessage(error)
-      });
-    }
-  }
-);
-
-/* USA JUDGMENT RETRIEVAL */
+/* -------------------------------------------------------------------------- */
+/* USA — JUDGMENT RETRIEVAL ROUTE                                             */
+/* -------------------------------------------------------------------------- */
 
 router.get(
   "/usa/judgment/:clusterId",
   async (req: Request, res: Response) => {
     try {
-      const clusterId = cleanString(
+      const judgment = await fetchCourtListenerJudgment(
         req.params.clusterId
       );
 
-      const judgment =
-        await fetchCourtListenerJudgment(clusterId);
-
-      return res.json({
-        success: true,
-        jurisdiction: "USA",
-        judgment
-      });
+      return res.json(judgment);
     } catch (error) {
       return res.status(getErrorStatus(error)).json({
         success: false,
-        jurisdiction: "USA",
-        message: getErrorMessage(error)
+        error: getErrorMessage(error),
       });
     }
   }
 );
 
-/* UK SOURCES */
+/* -------------------------------------------------------------------------- */
+/* UK — SOURCE DIRECTORY                                                      */
+/* -------------------------------------------------------------------------- */
 
-router.get(
-  "/uk/sources",
-  (_req: Request, res: Response) => {
+router.get("/uk/sources", (_req: Request, res: Response) => {
+  return res.json({
+    success: true,
+    jurisdiction: "UK",
+    automatedSearch: true,
+    judgmentRetrieval: true,
+    computationalAnalysis: UK_COMPUTATIONAL_ANALYSIS_ENABLED,
+    licensingNotice:
+      "UK Find Case Law search and individual judgment retrieval are enabled. Bulk computational or AI analysis remains disabled pending applicable permission and licensing review.",
+    sources: JURISDICTION_SOURCES.UK,
+    documentation: UK_CASELAW_DOCUMENTATION,
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* UK — SEARCH ROUTE                                                          */
+/* -------------------------------------------------------------------------- */
+
+router.get("/uk/search", async (req: Request, res: Response) => {
+  try {
+    const query = cleanString(req.query.q);
+
+    if (!query) {
+      return res.status(400).json({
+        success: false,
+        error: "Search query is required.",
+      });
+    }
+
+    const page = validatePagination(req.query.page, 1);
+    const pageSize = validatePagination(
+      req.query.limit,
+      DEFAULT_PAGE_SIZE
+    );
+
+    const results = await searchUKCaseLaw(
+      query,
+      page,
+      Math.min(pageSize, MAX_PAGE_SIZE)
+    );
+
     return res.json({
       success: true,
       jurisdiction: "UK",
-      automatedSearch: true,
-      judgmentRetrieval: true,
-      computationalAnalysis:
+      query,
+      count: results.length,
+      page,
+      results,
+      source: "The National Archives — Find Case Law",
+      computationalAnalysisEnabled:
         UK_COMPUTATIONAL_ANALYSIS_ENABLED,
-      sources: UK_SOURCES,
-      licensingNotice:
-        "Individual case search and retrieval are supported. Bulk computational analysis and AI processing remain disabled pending written licence approval."
+    });
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({
+      success: false,
+      error: getErrorMessage(error),
     });
   }
-);
+});
 
-/* UK CASE SEARCH */
+/* -------------------------------------------------------------------------- */
+/* UK — JUDGMENT RETRIEVAL ROUTE                                              */
+/* -------------------------------------------------------------------------- */
 
-router.get(
-  "/uk/search",
-  async (req: Request, res: Response) => {
-    try {
-      const query = cleanString(req.query.q);
+router.get("/uk/judgment", async (req: Request, res: Response) => {
+  try {
+    const uri = cleanString(req.query.uri);
+    const xmlUrl = cleanString(req.query.xmlUrl);
 
-      if (!query) {
-        return res.status(400).json({
-          success: false,
-          message: "A search query is required."
-        });
-      }
-
-      const { page, pageSize } =
-        validatePagination(
-          req.query.page,
-          req.query.pageSize
-        );
-
-      const data = await searchUKCaseLaw(
-        query,
-        page,
-        pageSize
-      );
-
-      return res.json({
-        success: true,
-        jurisdiction: "UK",
-        ...data
-      });
-    } catch (error) {
-      return res.status(getErrorStatus(error)).json({
+    if (!uri) {
+      return res.status(400).json({
         success: false,
-        jurisdiction: "UK",
-        message: getErrorMessage(error)
+        error: "UK judgment URI is required.",
       });
     }
-  }
-);
 
-/* UK INDIVIDUAL JUDGMENT */
+    const judgment = await fetchUKJudgment(
+      uri,
+      xmlUrl || undefined
+    );
 
-router.get(
-  "/uk/judgment",
-  async (req: Request, res: Response) => {
-    try {
-      const uri = cleanString(req.query.uri);
-
-      if (!uri) {
-        return res.status(400).json({
-          success: false,
-          message: "A judgment URI is required."
-        });
-      }
-
-      const judgment = await fetchUKJudgment(uri);
-
-      return res.json({
-        success: true,
-        jurisdiction: "UK",
-        judgment
-      });
-    } catch (error) {
-      return res.status(getErrorStatus(error)).json({
-        success: false,
-        jurisdiction: "UK",
-        message: getErrorMessage(error)
-      });
-    }
-  }
-);
-
-/* UAE SOURCES */
-
-router.get(
-  "/uae/sources",
-  (_req: Request, res: Response) => {
     return res.json({
       success: true,
-      jurisdiction: "UAE",
-      automatedSearch: false,
-      judgmentRetrieval: false,
-      sources: UAE_SOURCES
+      ...judgment,
+    });
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({
+      success: false,
+      error: getErrorMessage(error),
     });
   }
-);
+});
 
-/* ALL JURISDICTION SOURCES */
+/* -------------------------------------------------------------------------- */
+/* UAE — SOURCE DIRECTORY                                                     */
+/* -------------------------------------------------------------------------- */
 
-router.get(
-  "/sources",
-  (_req: Request, res: Response) => {
-    return res.json({
-      success: true,
-      jurisdictions: JURISDICTION_DIRECTORY
-    });
-  }
-);
+router.get("/uae/sources", (_req: Request, res: Response) => {
+  return res.json({
+    success: true,
+    jurisdiction: "UAE",
+    automatedSearch: false,
+    judgmentRetrieval: false,
+    computationalAnalysis: false,
+    notice:
+      "The UAE sources are listed for reference. Automated judgment search and retrieval are not enabled through this directory.",
+    sources: JURISDICTION_SOURCES.UAE,
+  });
+});
 
-/* ENGINE STATUS */
+/* -------------------------------------------------------------------------- */
+/* GLOBAL — ALL JURISDICTION SOURCES                                          */
+/* -------------------------------------------------------------------------- */
 
-router.get(
-  "/status",
-  (_req: Request, res: Response) => {
-    return res.json({
-      success: true,
-      engine: "LawVise Global Case-Law Engine",
-      version: "1.1.0",
-      status: "operational",
+router.get("/sources", (_req: Request, res: Response) => {
+  return res.json({
+    success: true,
+    jurisdictions: JURISDICTION_DIRECTORY,
+  });
+});
 
-      jurisdictions: {
-        INDIA: {
-          sourceDirectory: true,
-          automatedSearch: true,
-          judgmentRetrieval: true,
-          computationalAnalysis: false,
-          provider: "Kanoon API",
-          coverage: "PARTIAL",
-          apiKeyRequired: false
-        },
+/* -------------------------------------------------------------------------- */
+/* GLOBAL — CONNECTOR STATUS                                                  */
+/* -------------------------------------------------------------------------- */
 
-        USA: {
-          sourceDirectory: true,
-          automatedSearch: true,
-          judgmentRetrieval: true,
-          apiTokenConfigured: Boolean(
-            process.env.COURTLISTENER_API_TOKEN
-          )
-        },
-
-        UK: {
-          sourceDirectory: true,
-          automatedSearch: true,
-          judgmentRetrieval: true,
-          computationalAnalysis:
-            UK_COMPUTATIONAL_ANALYSIS_ENABLED
-        },
-
-        UAE: {
-          sourceDirectory: true,
-          automatedSearch: false,
-          judgmentRetrieval: false
-        }
+router.get("/status", (_req: Request, res: Response) => {
+  return res.json({
+    success: true,
+    service: "LawVise Global Case-Law Engine",
+    version: "1.1.0",
+    jurisdictions: {
+      INDIA: {
+        available: true,
+        automatedSearch: true,
+        judgmentRetrieval: true,
+        computationalAnalysis: false,
+        apiKeyRequired: false,
+        connector: getKanoonConnectorStatus(),
       },
 
-      timestamp: new Date().toISOString()
-    });
-  }
-);
+      USA: {
+        available: Boolean(
+          process.env.COURTLISTENER_API_TOKEN
+        ),
+        automatedSearch: Boolean(
+          process.env.COURTLISTENER_API_TOKEN
+        ),
+        judgmentRetrieval: Boolean(
+          process.env.COURTLISTENER_API_TOKEN
+        ),
+        computationalAnalysis: false,
+        apiKeyRequired: true,
+      },
 
-/* EXPORT ROUTER */
+      UK: {
+        available: true,
+        automatedSearch: true,
+        judgmentRetrieval: true,
+        computationalAnalysis:
+          UK_COMPUTATIONAL_ANALYSIS_ENABLED,
+        apiKeyRequired: false,
+        source: "The National Archives — Find Case Law",
+      },
+
+      UAE: {
+        available: true,
+        automatedSearch: false,
+        judgmentRetrieval: false,
+        computationalAnalysis: false,
+        apiKeyRequired: false,
+        mode: "Official source directory",
+      },
+    },
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* EXPORT ROUTER                                                              */
+/* -------------------------------------------------------------------------- */
 
 export default router;
