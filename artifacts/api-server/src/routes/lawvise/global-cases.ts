@@ -573,13 +573,6 @@ function extractAtomLink(
 
   return null;
 }
-
-function extractTnaUri(entry: string): string | null {
-  return (
-    getXmlTag(entry, "tna:uri") ||
-    getXmlTag(entry, "uri")
-  );
-}
 /* -------------------------------------------------------------------------- */
 /* INDIA — KANOON CONNECTOR                                                   */
 /* -------------------------------------------------------------------------- */
@@ -1026,6 +1019,12 @@ async function fetchCourtListenerJudgment(clusterId: string) {
     opinions,
     sourceUrl: `${COURTLISTENER_WEBSITE}/`,
   };
+}
+function extractTnaUri(entry: string): string | null {
+  return (
+    getXmlTag(entry, "tna:uri") ||
+    getXmlTag(entry, "uri")
+  );
 }
 /* -------------------------------------------------------------------------- */
 /* UK — NATIONAL ARCHIVES FIND CASE LAW                                       */
